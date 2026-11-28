@@ -568,17 +568,40 @@ if (typeof window.BASE === 'undefined') window.BASE = 'pages/nordic-team/';
   // DOM. Patching .append() to rewrite the URL *before* insertion (instead of after, via
   // MutationObserver) means the oversized image is never requested at all - just the small proxied
   // one - avoiding a double-fetch burst for the whole roster that was stalling the rest of the page.
+  // Photos get data-src, not src: native loading="lazy" isn't reliably supported on every mobile
+  // browser version, so a shared IntersectionObserver (see getAthletePhotoObserver) loads each photo
+  // only once it nears the viewport - keeps concurrent decoded images low no matter the roster size
+  // (the men's team has more than twice as many athletes as the women's team).
+  var athletePhotoObserver = null;
+  function getAthletePhotoObserver() {
+    if (athletePhotoObserver) return athletePhotoObserver;
+    athletePhotoObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        var img = entry.target;
+        if (img.dataset.src) { img.src = img.dataset.src; delete img.dataset.src; }
+        athletePhotoObserver.unobserve(img);
+      });
+    }, { rootMargin: '300px' });
+    return athletePhotoObserver;
+  }
+
   function patchAppendForPhotoProxy() {
     if ($.fn.append.photoProxyPatched) return;
     var original = $.fn.append;
-    var photoUrlPattern = /(<img [^>]*?src=")(https?:\/\/cdn\.jsdelivr\.net\/gh\/pec0ra\/sas-website\/photos\/[^"]+)(")/g;
+    var photoUrlPattern = /(<img [^>]*?)src="(https?:\/\/cdn\.jsdelivr\.net\/gh\/pec0ra\/sas-website\/photos\/[^"]+)"/g;
     $.fn.append = function () {
       var args = Array.prototype.slice.call(arguments).map(function (arg) {
         if (typeof arg !== 'string' || arg.indexOf('cdn.jsdelivr.net/gh/pec0ra/sas-website/photos/') === -1) return arg;
-        return arg.replace(photoUrlPattern, function (match, before, url, quote) {
-          var proxied = 'https://images.weserv.nl/?url=' + encodeURIComponent(url.replace(/^https?:\/\//, '')) + '&w=480&h=480&fit=cover&q=85';
-          return before.replace('<img ', '<img loading="lazy" decoding="async" ') + proxied + quote;
-        });
+        try {
+          return arg.replace(photoUrlPattern, function (match, before, url) {
+            var proxied = 'https://images.weserv.nl/?url=' + encodeURIComponent(url.replace(/^https?:\/\//, '')) + '&w=480&h=480&fit=cover&q=85';
+            return before.replace('<img ', '<img decoding="async" ') + 'data-src="' + proxied + '"';
+          });
+        } catch (e) {
+          console.warn('[patchAppendForPhotoProxy] failed to rewrite a photo URL, falling back to the original for this row', e);
+          return arg; // one malformed row shouldn't stop the rest of the roster from rendering
+        }
       });
       return original.apply(this, args);
     };
@@ -667,6 +690,8 @@ if (typeof window.BASE === 'undefined') window.BASE = 'pages/nordic-team/';
       function enhance(container) {
         ready.then(function () {
           container.querySelectorAll('.user:not(.flip-card)').forEach(function (card) {
+            var photo = card.querySelector('img[data-src]');
+            if (photo) getAthletePhotoObserver().observe(photo);
             var nameEl = card.querySelector('p');
             var name = nameEl ? nameEl.textContent.trim() : '';
             var front = document.createElement('div');
