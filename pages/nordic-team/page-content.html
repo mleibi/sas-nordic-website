@@ -1119,7 +1119,8 @@ if (typeof window.BASE === 'undefined') window.BASE = 'pages/nordic-team/';
         observer.unobserve(entry.target);
       }
     });
-  }, { threshold: 0.1 });
+  // Pixel margin, not a ratio: sections taller than ~10 screens (men's roster on phones) can never reach a 10% ratio.
+  }, { threshold: 0, rootMargin: '0px 0px -60px 0px' });
   targets.forEach(function (el) { observer.observe(el); });
   /* Nested .stagger blocks (e.g. the countdown) need their own trigger */
   document.querySelectorAll('#sas-nordic-welcome .stagger:not(.reveal)').forEach(function (el) { observer.observe(el); });
