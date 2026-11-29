@@ -630,12 +630,43 @@ if (typeof window.BASE === 'undefined') window.BASE = 'pages/nordic-team/';
     window.fetch.sheetCachePatched = true;
   }
 
+  // If a single row's data throws while the roster script processes/renders it, jQuery's $.each lets
+  // that exception abort every row after it - so one bad entry can empty out an entire team even
+  // though the title already rendered. Catching per-row keeps the loop going for the rest.
+  window.__athleteLoadErrors = [];
+  function patchEachForResilience() {
+    if ($.each.resilientPatched) return;
+    var original = $.each;
+    $.each = function (obj, callback) {
+      return original.call(this, obj, function (i, item) {
+        try {
+          return callback.call(this, i, item);
+        } catch (e) {
+          console.warn('[patchEachForResilience] skipped row', i, 'due to error:', e);
+          window.__athleteLoadErrors.push('row ' + i + ': ' + (e && e.message ? e.message : e));
+          return true; // true keeps $.each iterating; returning false would stop it
+        }
+      });
+    };
+    $.each.resilientPatched = true;
+  }
+
   function loadAthleteTeam(containerId, teamName) {
     var container = document.querySelector(containerId);
     if (container) container.innerHTML = ''; // clear the loading skeleton before injecting real cards
     patchAppendForPhotoProxy();
     patchFetchForSheetCache();
+    patchEachForResilience();
     window.addAthlete(containerId, teamName, window.LANG);
+    // Diagnostic fallback: if nothing rendered after a reasonable wait, show why right on the page -
+    // there's no remote console access on a visitor's phone, so this is how we can actually see the cause.
+    setTimeout(function () {
+      if (container && container.children.length === 0) {
+        var reason = window.__athleteLoadErrors.length ? window.__athleteLoadErrors.join('; ') : 'no error captured - rows may simply not match "' + teamName + '"';
+        container.innerHTML = '<p style="font-size:12px;color:#999;">(' + teamName + ' did not load: ' + reason + ')</p>';
+        console.error('[loadAthleteTeam] ' + teamName + ' is empty:', reason);
+      }
+    }, 4000);
   }
   function loadAthletesScript() {
     var scriptTag = document.createElement('script');
