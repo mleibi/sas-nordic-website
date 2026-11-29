@@ -608,10 +608,33 @@ if (typeof window.BASE === 'undefined') window.BASE = 'pages/nordic-team/';
     $.fn.append.photoProxyPatched = true;
   }
 
+  // The roster script fetches the exact same Google Sheet URL once per team, back-to-back with no
+  // gap (women, then men). Some mobile browsers (observed in Opera with data-saving/cache cleared)
+  // appear to drop or empty out the second identical in-flight request, leaving the men's team with
+  // zero rows even though the title renders. Caching the response ourselves means the sheet is only
+  // ever fetched once per page load, no matter how many teams call addAthlete.
+  function patchFetchForSheetCache() {
+    if (window.fetch.sheetCachePatched) return;
+    var original = window.fetch.bind(window);
+    var cache = {};
+    window.fetch = function (input) {
+      var url = typeof input === 'string' ? input : (input && input.url);
+      if (!url || url.indexOf('docs.google.com/spreadsheets') === -1) {
+        return original.apply(window, arguments);
+      }
+      if (!cache[url]) {
+        cache[url] = original(url).then(function (r) { return r.text(); });
+      }
+      return cache[url].then(function (text) { return new Response(text, { status: 200 }); });
+    };
+    window.fetch.sheetCachePatched = true;
+  }
+
   function loadAthleteTeam(containerId, teamName) {
     var container = document.querySelector(containerId);
     if (container) container.innerHTML = ''; // clear the loading skeleton before injecting real cards
     patchAppendForPhotoProxy();
+    patchFetchForSheetCache();
     window.addAthlete(containerId, teamName, window.LANG);
   }
   function loadAthletesScript() {
